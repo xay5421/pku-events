@@ -16,13 +16,20 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from scraper import fetch_all
 from db_setup import get_db
 
-# --- Config (from config.local.py, fallback to env vars) ---
+# --- Config (from config_local.py, fallback to env vars) ---
 try:
-    from config_local import FEISHU_APP_ID, FEISHU_APP_SECRET, FEISHU_OPEN_ID
+    from config_local import FEISHU_APP_ID, FEISHU_APP_SECRET
+    from config_local import FEISHU_OPEN_IDS  # list of open_ids
 except ImportError:
-    FEISHU_APP_ID = os.environ["FEISHU_APP_ID"]
-    FEISHU_APP_SECRET = os.environ["FEISHU_APP_SECRET"]
-    FEISHU_OPEN_ID = os.environ["FEISHU_OPEN_ID"]
+    try:
+        from config_local import FEISHU_APP_ID, FEISHU_APP_SECRET, FEISHU_OPEN_ID
+        FEISHU_OPEN_IDS = [FEISHU_OPEN_ID]
+    except ImportError:
+        FEISHU_APP_ID = os.environ["FEISHU_APP_ID"]
+        FEISHU_APP_SECRET = os.environ["FEISHU_APP_SECRET"]
+        # Comma-separated list of open_ids, or single value
+        _ids = os.environ.get("FEISHU_OPEN_IDS", os.environ.get("FEISHU_OPEN_ID", ""))
+        FEISHU_OPEN_IDS = [x.strip() for x in _ids.split(",") if x.strip()]
 FEISHU_API = "https://open.feishu.cn/open-apis"
 
 TZ = timezone(timedelta(hours=8))
@@ -181,8 +188,21 @@ def send_feishu_message(token: str, open_id: str, text: str):
     resp.raise_for_status()
     data = resp.json()
     if data.get("code") != 0:
-        raise RuntimeError(f"Send failed: {data}")
-    print(f"Message sent: {data['data']['message_id']}")
+        raise RuntimeError(f"Send to {open_id} failed: {data}")
+    print(f"Message sent to {open_id}: {data['data']['message_id']}")
+
+
+def send_to_all(token: str, open_ids: list[str], text: str):
+    """Send message to multiple users. Continues on individual failures."""
+    success, failed = 0, 0
+    for oid in open_ids:
+        try:
+            send_feishu_message(token, oid, text)
+            success += 1
+        except Exception as e:
+            print(f"Failed to send to {oid}: {e}", file=sys.stderr)
+            failed += 1
+    print(f"Send complete: {success} succeeded, {failed} failed, {len(open_ids)} total")
 
 
 def main():
@@ -205,9 +225,12 @@ def main():
         print("No upcoming or new events, sending brief update anyway")
 
     # Step 4: Send to Feishu
-    print("Sending to Feishu...")
+    if not FEISHU_OPEN_IDS:
+        print("No recipients configured (FEISHU_OPEN_IDS is empty)", file=sys.stderr)
+        sys.exit(1)
+    print(f"Sending to {len(FEISHU_OPEN_IDS)} recipient(s)...")
     token = get_tenant_token()
-    send_feishu_message(token, FEISHU_OPEN_ID, msg)
+    send_to_all(token, FEISHU_OPEN_IDS, msg)
     print("Done!")
 
 

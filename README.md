@@ -40,7 +40,7 @@ python3 app.py
 |--------|------|----------|
 | `FEISHU_APP_ID` | 应用 App ID | 飞书开放平台 → 应用详情 → 凭证与基础信息 |
 | `FEISHU_APP_SECRET` | 应用 App Secret | 同上 |
-| `FEISHU_OPEN_ID` | 接收消息的用户 Open ID | 用机器人给目标用户发消息后，从事件回调中获取；或通过 API 查询 |
+| `FEISHU_OPEN_IDS` | 接收消息的用户 Open ID 列表 | 用机器人给目标用户发消息后，从事件回调中获取；或通过 API 查询 |
 
 ### 3. 写入配置
 
@@ -49,7 +49,18 @@ python3 app.py
 ```python
 FEISHU_APP_ID = "cli_xxxxxxxxxxxx"
 FEISHU_APP_SECRET = "xxxxxxxxxxxxxxxxxxxxxxxx"
-FEISHU_OPEN_ID = "ou_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+
+# 支持多人推送，填入所有接收者的 open_id
+FEISHU_OPEN_IDS = [
+    "ou_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "ou_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+]
+```
+
+单人推送也兼容旧格式：
+
+```python
+FEISHU_OPEN_ID = "ou_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"  # 自动转为单人列表
 ```
 
 或者使用环境变量：
@@ -57,7 +68,8 @@ FEISHU_OPEN_ID = "ou_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
 ```bash
 export FEISHU_APP_ID="cli_xxxxxxxxxxxx"
 export FEISHU_APP_SECRET="xxxxxxxxxxxxxxxxxxxxxxxx"
-export FEISHU_OPEN_ID="ou_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+# 多人用逗号分隔
+export FEISHU_OPEN_IDS="ou_aaaaaa,ou_bbbbbb,ou_cccccc"
 ```
 
 ### 4. 运行
