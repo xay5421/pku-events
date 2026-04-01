@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch PKU events and send daily summary to Feishu.
+"""Fetch PKU events and send daily summary to Feishu as interactive cards.
 
 Runs independently of OpenClaw — zero token cost.
 """
@@ -45,6 +45,12 @@ TYPE_LABEL = {
     "show": "演出",
     "recruitment": "招聘",
     "other": "其他",
+}
+TYPE_COLOR = {
+    "lecture": "green",
+    "show": "purple",
+    "recruitment": "blue",
+    "other": "grey",
 }
 
 
@@ -99,35 +105,6 @@ def get_recent_new_events(hours: int = 24) -> list[dict]:
     return [dict(r) for r in rows]
 
 
-def format_event(ev: dict) -> str:
-    """Format one event as a text block."""
-    emoji = TYPE_EMOJI.get(ev["event_type"], "📌")
-    label = TYPE_LABEL.get(ev["event_type"], ev["event_type"])
-    name = ev["event_name"]
-    location = ev["event_location"] or "未知地点"
-
-    # Parse time
-    time_str = ""
-    if ev["start_time"]:
-        try:
-            dt = datetime.fromisoformat(ev["start_time"])
-            time_str = dt.strftime("%m/%d %H:%M")
-        except ValueError:
-            time_str = ev["start_time"]
-
-    intro = (ev["event_introduction"] or "")[:80]
-    if len(ev.get("event_introduction", "") or "") > 80:
-        intro += "..."
-
-    lines = [f"{emoji} {name}"]
-    lines.append(f"   🕐 {time_str}  📍 {location}  🏷️ {label}")
-    if intro:
-        lines.append(f"   {intro}")
-    if ev.get("url"):
-        lines.append(f"   🔗 {ev['url']}")
-    return "\n".join(lines)
-
-
 def dedup_events(events: list[dict]) -> list[dict]:
     """Remove duplicate events (same name + same start time)."""
     seen = set()
@@ -140,48 +117,196 @@ def dedup_events(events: list[dict]) -> list[dict]:
     return result
 
 
-def build_message(upcoming: list[dict], new_events: list[dict]) -> str:
-    """Build the full message text."""
-    now = datetime.now(TZ)
-    parts = [f"📅 北大活动日报 · {now.strftime('%Y-%m-%d %A')}"]
-    parts.append("=" * 30)
+def build_event_element(ev: dict) -> list[dict]:
+    """Build card elements for a single event."""
+    emoji = TYPE_EMOJI.get(ev["event_type"], "📌")
+    label = TYPE_LABEL.get(ev["event_type"], ev["event_type"])
+    color = TYPE_COLOR.get(ev["event_type"], "grey")
+    name = ev["event_name"]
+    location = ev["event_location"] or "未知地点"
 
-    # Dedup
+    # Parse time
+    time_str = ""
+    if ev["start_time"]:
+        try:
+            dt = datetime.fromisoformat(ev["start_time"])
+            time_str = dt.strftime("%m/%d %H:%M")
+        except ValueError:
+            time_str = ev["start_time"]
+
+    intro = (ev["event_introduction"] or "")[:100]
+    if len(ev.get("event_introduction", "") or "") > 100:
+        intro += "..."
+
+    elements = []
+
+    # Event title with tag
+    columns = [
+        {
+            "tag": "column",
+            "width": "weighted",
+            "weight": 1,
+            "vertical_align": "top",
+            "elements": [
+                {
+                    "tag": "div",
+                    "text": {
+                        "tag": "lark_md",
+                        "content": f"**{emoji} {name}**",
+                    },
+                },
+            ],
+        },
+        {
+            "tag": "column",
+            "width": "auto",
+            "vertical_align": "top",
+            "elements": [
+                {
+                    "tag": "div",
+                    "text": {
+                        "tag": "lark_md",
+                        "content": f"<font color='{color}'>**{label}**</font>",
+                    },
+                },
+            ],
+        },
+    ]
+    elements.append({
+        "tag": "column_set",
+        "flex_mode": "none",
+        "background_style": "default",
+        "columns": columns,
+    })
+
+    # Time + location
+    info_parts = []
+    if time_str:
+        info_parts.append(f"🕐 {time_str}")
+    info_parts.append(f"📍 {location}")
+    elements.append({
+        "tag": "div",
+        "text": {
+            "tag": "lark_md",
+            "content": "  ".join(info_parts),
+        },
+    })
+
+    # Introduction
+    if intro:
+        elements.append({
+            "tag": "div",
+            "text": {
+                "tag": "lark_md",
+                "content": intro,
+            },
+        })
+
+    # Link button
+    if ev.get("url"):
+        elements.append({
+            "tag": "action",
+            "actions": [
+                {
+                    "tag": "button",
+                    "text": {"tag": "plain_text", "content": "查看详情"},
+                    "type": "primary",
+                    "multi_url": {
+                        "url": ev["url"],
+                    },
+                },
+            ],
+        })
+
+    return elements
+
+
+def build_card(upcoming: list[dict], new_events: list[dict]) -> dict:
+    """Build the interactive card JSON."""
+    now = datetime.now(TZ)
     upcoming = dedup_events(upcoming)
 
-    if upcoming:
-        parts.append(f"\n⏰ 未来 7 天活动 ({len(upcoming)} 条):\n")
-        for ev in upcoming:
-            parts.append(format_event(ev))
-            parts.append("")
-    else:
-        parts.append("\n⏰ 未来 7 天暂无活动\n")
+    elements = []
 
+    # Summary line
+    if upcoming:
+        elements.append({
+            "tag": "div",
+            "text": {
+                "tag": "lark_md",
+                "content": f"⏰ 未来 7 天共 **{len(upcoming)}** 条活动",
+            },
+        })
+        elements.append({"tag": "hr"})
+
+        for i, ev in enumerate(upcoming):
+            elements.extend(build_event_element(ev))
+            if i < len(upcoming) - 1:
+                elements.append({"tag": "hr"})
+    else:
+        elements.append({
+            "tag": "div",
+            "text": {
+                "tag": "lark_md",
+                "content": "⏰ 未来 7 天暂无活动",
+            },
+        })
+
+    # New events section
     if new_events:
         new_events = dedup_events(new_events)
-        # Remove ones already in upcoming
         upcoming_keys = {(e["event_name"], e.get("start_time", "")) for e in upcoming}
         truly_new = [e for e in new_events if (e["event_name"], e.get("start_time", "")) not in upcoming_keys]
         if truly_new:
-            parts.append(f"🆕 最近 24h 新增 ({len(truly_new)} 条):\n")
-            for ev in truly_new:
-                parts.append(format_event(ev))
-                parts.append("")
+            elements.append({"tag": "hr"})
+            elements.append({
+                "tag": "div",
+                "text": {
+                    "tag": "lark_md",
+                    "content": f"🆕 最近 24h 新增 **{len(truly_new)}** 条",
+                },
+            })
+            elements.append({"tag": "hr"})
+            for i, ev in enumerate(truly_new):
+                elements.extend(build_event_element(ev))
+                if i < len(truly_new) - 1:
+                    elements.append({"tag": "hr"})
 
-    parts.append(f"—— 自动推送 · 数据来源: 小北平台")
-    return "\n".join(parts)
+    # Footer
+    elements.append({
+        "tag": "note",
+        "elements": [
+            {
+                "tag": "plain_text",
+                "content": f"自动推送 · 数据来源: 小北平台 · {now.strftime('%H:%M')}",
+            },
+        ],
+    })
+
+    card = {
+        "config": {"wide_screen_mode": True},
+        "header": {
+            "title": {
+                "tag": "plain_text",
+                "content": f"📅 北大活动日报 · {now.strftime('%Y-%m-%d %A')}",
+            },
+            "template": "indigo",
+        },
+        "elements": elements,
+    }
+    return card
 
 
-def send_feishu_message(token: str, open_id: str, text: str):
-    """Send text message to a Feishu user."""
+def send_feishu_card(token: str, open_id: str, card: dict):
+    """Send interactive card to a Feishu user."""
     resp = httpx.post(
         f"{FEISHU_API}/im/v1/messages",
         params={"receive_id_type": "open_id"},
         headers={"Authorization": f"Bearer {token}"},
         json={
             "receive_id": open_id,
-            "msg_type": "text",
-            "content": json.dumps({"text": text}),
+            "msg_type": "interactive",
+            "content": json.dumps(card),
         },
         timeout=10,
     )
@@ -189,15 +314,15 @@ def send_feishu_message(token: str, open_id: str, text: str):
     data = resp.json()
     if data.get("code") != 0:
         raise RuntimeError(f"Send to {open_id} failed: {data}")
-    print(f"Message sent to {open_id}: {data['data']['message_id']}")
+    print(f"Card sent to {open_id}: {data['data']['message_id']}")
 
 
-def send_to_all(token: str, open_ids: list[str], text: str):
-    """Send message to multiple users. Continues on individual failures."""
+def send_to_all(token: str, open_ids: list[str], card: dict):
+    """Send card to multiple users. Continues on individual failures."""
     success, failed = 0, 0
     for oid in open_ids:
         try:
-            send_feishu_message(token, oid, text)
+            send_feishu_card(token, oid, card)
             success += 1
         except Exception as e:
             print(f"Failed to send to {oid}: {e}", file=sys.stderr)
@@ -218,11 +343,11 @@ def main():
     upcoming = get_upcoming_events(days=7)
     new_events = get_recent_new_events(hours=24)
 
-    # Step 3: Build message
-    msg = build_message(upcoming, new_events)
-
     if not upcoming and not new_events:
         print("No upcoming or new events, sending brief update anyway")
+
+    # Step 3: Build card
+    card = build_card(upcoming, new_events)
 
     # Step 4: Send to Feishu
     if not FEISHU_OPEN_IDS:
@@ -230,7 +355,7 @@ def main():
         sys.exit(1)
     print(f"Sending to {len(FEISHU_OPEN_IDS)} recipient(s)...")
     token = get_tenant_token()
-    send_to_all(token, FEISHU_OPEN_IDS, msg)
+    send_to_all(token, FEISHU_OPEN_IDS, card)
     print("Done!")
 
 
